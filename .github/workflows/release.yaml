@@ -51,10 +51,6 @@ jobs:
         include:
           - arch: x86_64
             tag_suffix: amd64
-          - arch: aarch64
-            tag_suffix: arm64
-          - arch: armv7
-            tag_suffix: arm
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
