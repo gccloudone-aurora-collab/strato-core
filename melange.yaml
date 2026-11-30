@@ -57,6 +57,11 @@ pipeline:
       git -C falco-libs show --format= --binary "$fix_commit" > verifier-fix.patch
       git -C falco-libs apply --check ../verifier-fix.patch
       git -C falco-libs apply ../verifier-fix.patch
+      # Use the socket helper available in Falco libs 0.21.0.
+      sed -i 's/\bextract__socket_from_file\b/get_sock_from_file/g' \
+        falco-libs/driver/modern_bpf/helpers/store/auxmap_store_params.h
+
+  
 
   - name: Build Sysdig and the container metadata plugin
     runs: |
