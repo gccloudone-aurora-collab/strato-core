@@ -39,8 +39,9 @@ jobs:
           docker load < output.tar
           docker image inspect sysdig-modern-bpf:ci-amd64 >/dev/null
       - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # 0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: 'v0.76.2'
           image-ref: sysdig-modern-bpf:ci-amd64
           exit-code: '1'
           ignore-unfixed: true
