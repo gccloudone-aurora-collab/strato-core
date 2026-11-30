@@ -24,7 +24,7 @@ jobs:
       snapshot-epoch: ${{ steps.snapshot.outputs.epoch }}
       image-repo: ${{ steps.snapshot.outputs.image_repo }}
       # Define the suffixes here so we only change it in one place if we add more
-      arch-suffixes: "amd64 arm64 arm"
+      arch-suffixes: "amd64"
     steps:
       - id: snapshot
         run: |
