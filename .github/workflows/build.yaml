@@ -27,7 +27,7 @@ jobs:
           signing-key-path: melange.rsa
           config: melange.yaml
           archs: x86_64
-      - uses: chainguard-images/actions/apko-build@95c64af473be476d6169619eb2f372e72b3a1562 # v1.0.11
+      - uses: chainguard-images/actions/apko-build@39d5c9517c8cc21573588efebf53b7eafb459171 # v1.0.42
         with:
           config: apko.yaml
           tag: sysdig-modern-bpf:ci
