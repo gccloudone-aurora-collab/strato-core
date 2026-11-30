@@ -1,36 +1,100 @@
 package:
-  name: hello
-  version: 0
+  name: sysdig
+  version: 0.41.4
   epoch: 0
-  description: "a hello world program"
+  description: Sysdig CLI with the modern BPF verifier fix for Linux 6.19+
+  target-architecture:
+    - x86_64
   copyright:
     - paths:
-      - "*"
-      attestation: |
-        This program is in the public domain.
-      license: CC-PDDC
-  dependencies:
-    runtime:
+        - "*"
+      license: Apache-2.0
 
 environment:
   contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
     repositories:
-      - https://dl-cdn.alpinelinux.org/alpine/edge/main
+      - https://packages.wolfi.dev/os
     packages:
-      - alpine-baselayout-data
-      - busybox
+      - wolfi-base
+      - bash
+      - bc
+      - bpftool
       - build-base
-      - scanelf
-      - ssl_client
       - ca-certificates-bundle
-
+      - clang-19
+      - cmake
+      - elfutils-dev
+      - git
+      - linux-headers
+      - luajit-dev
+      - ncurses-dev
+      - pkgconf
+      - zlib-dev
 
 pipeline:
-  - uses: autoconf/make
-  - uses: autoconf/make-install
-  - if: ${{build.arch}} != 'armv7'
-    uses: strip
-  - if: ${{build.arch}} == 'armv7'
-    working-directory: ${{targets.contextdir}}
+  - uses: git-checkout
+    with:
+      repository: https://github.com/draios/sysdig
+      tag: ${{package.version}}
+      expected-commit: 7f09646f010f257f3854bc7a6cfbf432c85897d3
+
+  - name: Backport the modern BPF verifier fix
     runs: |
-      strip -g usr/bin/hello
+      set -eu
+      libs_commit=1dcb369c20625db51f6cdca3e62435f61449eacb
+      fix_commit=2b71e52bb642dbda4dab32215d5a4aa53babbfed
+
+      git init falco-libs
+      git -C falco-libs remote add origin https://github.com/falcosecurity/libs.git
+      git -C falco-libs fetch --depth=2 origin "$libs_commit" "$fix_commit"
+      git -C falco-libs checkout --detach "$libs_commit"
+
+      # falcosecurity/libs#2893 addresses sendmmsg_x and recvmmsg_x.
+      git -C falco-libs show --format= --binary "$fix_commit" > verifier-fix.patch
+      git -C falco-libs apply --check ../verifier-fix.patch
+      git -C falco-libs apply ../verifier-fix.patch
+
+  - name: Build Sysdig and the container metadata plugin
+    runs: |
+      set -eu
+      clang_bpf="$(command -v clang-19)"
+      bpftool="$(command -v bpftool)"
+      cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DDIR_ETC=/etc \
+        -DSYSDIG_VERSION=${{package.version}} \
+        -DFALCOSECURITY_LIBS_SOURCE_DIR="$PWD/falco-libs" \
+        -DDRIVER_SOURCE_DIR="$PWD/falco-libs/driver" \
+        -DBUILD_DRIVER=OFF \
+        -DENABLE_DKMS=OFF \
+        -DENABLE_ENGINE_KMOD=OFF \
+        -DENABLE_ENGINE_BPF=OFF \
+        -DBUILD_SYSDIG_MODERN_BPF=ON \
+        -DBUILD_SYSDIG_GVISOR=OFF \
+        -DMODERN_CLANG_EXE="$clang_bpf" \
+        -DMODERN_BPFTOOL_EXE="$bpftool" \
+        -DUSE_BUNDLED_LIBELF=OFF \
+        -DUSE_BUNDLED_ZLIB=OFF \
+        -DUSE_BUNDLED_LUAJIT=OFF \
+        -DUSE_BUNDLED_NCURSES=OFF
+      cmake --build build --parallel 2 --target sysdig csysdig container_plugin
+
+  - name: Install Sysdig
+    runs: |
+      set -eu
+      export DESTDIR="${{targets.destdir}}"
+      cmake --install build --component sysdig --strip
+      rm "$DESTDIR/usr/bin/scap-driver-loader"
+      test -s "$DESTDIR/usr/share/sysdig/plugins/libcontainer.so"
+
+test:
+  pipeline:
+    - name: Check Sysdig CLI and modern BPF support
+      runs: |
+        sysdig --version
+        sysdig --help | grep -F -- --modern-bpf
+
