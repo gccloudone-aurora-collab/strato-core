@@ -63,6 +63,10 @@ pipeline:
       set -eu
       clang_bpf="$(command -v clang-19)"
       bpftool="$(command -v bpftool)"
+      # Use the target exported by the system yaml-cpp package.
+      sed -i 's/\byaml-cpp\b/yaml-cpp::yaml-cpp/g' \
+        userspace/sysdig/CMakeLists.txt
+  
       cmake -S . -B build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
