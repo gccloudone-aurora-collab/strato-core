@@ -1,3 +1,4 @@
+# Runtime packages are resolved from Wolfi plus the locally built Sysdig APK.
 contents:
   keyring:
     - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
@@ -20,3 +21,7 @@ environment:
 entrypoint:
   command: /usr/bin/sysdig
 
+annotations:
+  org.opencontainers.image.source: https://github.com/gccloudone-aurora-collab/sysdig-modern-bpf
+  org.opencontainers.image.title: sysdig-modern-bpf
+  org.opencontainers.image.description: Sysdig CLI with modern eBPF support
