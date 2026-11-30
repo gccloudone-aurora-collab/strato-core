@@ -40,7 +40,7 @@ jobs:
   build:
     name: Build & Push (${{ matrix.arch }})
     needs: setup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -84,7 +84,7 @@ jobs:
   manifest:
     name: Publish multi-arch manifest
     needs: [setup, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       packages: write
       id-token: write
@@ -137,7 +137,7 @@ jobs:
   generate-readme:
     name: Generate README
     needs: [setup, manifest]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
