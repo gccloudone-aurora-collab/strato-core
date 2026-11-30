@@ -1,7 +1,7 @@
 package:
   name: sysdig
   version: 0.41.4
-  epoch: 0
+  epoch: 1
   description: Sysdig CLI with the modern BPF verifier fix for Linux 6.19+
   target-architecture:
     - x86_64
@@ -42,27 +42,35 @@ pipeline:
       tag: ${{package.version}}
       expected-commit: 7f09646f010f257f3854bc7a6cfbf432c85897d3
 
-  - name: Backport the modern BPF verifier fix
+  - name: Backport the modern BPF verifier fixes
     runs: |
       set -eu
+
       libs_commit=1dcb369c20625db51f6cdca3e62435f61449eacb
-      fix_commit=2b71e52bb642dbda4dab32215d5a4aa53babbfed
+      verifier_fix=2b71e52bb642dbda4dab32215d5a4aa53babbfed
+      signal_fix=acaf2de4ceefeb1633cca44100255ada6280b0fc
 
       git init falco-libs
       git -C falco-libs remote add origin https://github.com/falcosecurity/libs.git
-      git -C falco-libs fetch --depth=2 origin "$libs_commit" "$fix_commit"
+      git -C falco-libs fetch --depth=2 origin \
+        "$libs_commit" "$verifier_fix" "$signal_fix"
+
       git -C falco-libs checkout --detach "$libs_commit"
 
-      # falcosecurity/libs#2893 addresses sendmmsg_x and recvmmsg_x.
-      git -C falco-libs show --format= --binary "$fix_commit" > verifier-fix.patch
+      # PR #2893: Fix sendmmsg_x and recvmmsg_x verifier complexity
+      git -C falco-libs show --format= --binary "$verifier_fix" > verifier-fix.patch
       git -C falco-libs apply --check ../verifier-fix.patch
       git -C falco-libs apply ../verifier-fix.patch
-      # Use the socket helper available in Falco libs 0.21.0.
+
+      # Compatibility with Falco libs 0.21.0
       sed -i 's/\bextract__socket_from_file\b/get_sock_from_file/g' \
         falco-libs/driver/modern_bpf/helpers/store/auxmap_store_params.h
 
-  
-
+      # PR #3119: Fix signal_deliver scalar memory access
+      git -C falco-libs show --format= --binary "$signal_fix" > signal-fix.patch
+      git -C falco-libs apply --check ../signal-fix.patch
+      git -C falco-libs apply ../signal-fix.patch
+      
   - name: Build Sysdig and the container metadata plugin
     runs: |
       set -eu
