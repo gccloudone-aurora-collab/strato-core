@@ -1,99 +1,36 @@
-# Local Build Guide
+# Build and maintenance
 
-This guide explains how to build the project locally using the Dev Container environment. It covers compiling the APK package with **Melange** and building the final OCI container image with **Apko**.
-
-## Prerequisites
-
-Ensure you have opened this project in the provided **Dev Container**. This ensures `apko`, `melange`, and `cosign` are installed and configured correctly.
-
-## 1. Generate Signing Keys
-
-Before building packages, you need a cryptographic key pair. Melange uses the private key to sign the `.apk`, and Apko uses the public key to verify it.
-
-Run the following command in the terminal:
+Use the provided dev container for Melange, Apko and Cosign. The package is Linux AMD64 only. An ARM host may need emulation for compilation; runtime eBPF testing requires a native AMD64 Linux host with BTF and Docker.
 
 ```bash
 melange keygen
-```
-
-**Output:**
-- `melange.rsa`: The private key (DO NOT share this in production).
-- `melange.rsa.pub`: The public key.
-
-## 2. Build the Package (Melange)
-
-Use Melange to compile the source code into an Alpine package (`.apk`).
-
-Run the build command:
-
-```bash
-# Replace x86_64 with aarch64 if you are on an Apple Silicon Mac
-melange build melange.yaml \
-  --signing-key melange.rsa \
-  --arch x86_64
-```
-
-**What this does:**
-1.  Spins up a build environment.
-2.  Runs the pipeline defined in `melange.yaml` (compile C code, strip binaries).
-3.  Signs the package using `melange.rsa`.
-4.  Outputs the result to `./packages/`.
-
-You can verify the package was created:
-```bash
-ls -R packages/
-```
-
-## 3. Build the Container Image (Apko)
-
-Now use Apko to compose the final container image using the APK we just built.
-
-```bash
-# Replace x86_64 with aarch64 if you are on an Apple Silicon Mac
-apko build apko.yaml \
-  hello-world:local \
-  output.tar \
-  --keyring-append melange.rsa.pub \
-  --arch x86_64
-```
-
-**Flag Explanations:**
-- `hello-world:local`: The tag to apply to the image.
-- `output.tar`: The destination file for the OCI image.
-- `--keyring-append`: Tells Apko to trust your local key (`melange.rsa.pub`) so it can install your custom `hello` package.
-
-## 4. Run the Image
-
-The build output is a standard Docker tarball. Load it into your Docker daemon:
-
-```bash
+melange build melange.yaml --signing-key melange.rsa --arch x86_64
+apko build apko.yaml sysdig-modern-bpf:ci output.tar \
+  --keyring-append melange.rsa.pub --arch x86_64
 docker load < output.tar
+bash tests/smoke-test.sh sysdig-modern-bpf:ci-amd64
 ```
 
-Now, run the image:
+Never commit local signing keys. The CI build uses a temporary APK signing key.
 
-```bash
-docker run --rm hello-world:local
-```
+## Dependency updates
 
-**Expected Output:**
+- Sysdig version and expected source commit are in melange.yaml.
+- Falco libraries version and exact commit are in the fetch step in melange.yaml. The source tree is passed directly to CMake; upstream Sysdig's older default dependency is not used. The CLI may report a local library version, so use the source pins as the authoritative build version.
+- Renovate is configured to propose source updates using the version and digest pairs. Review both pins together; if a tag resolves to a different commit the build must fail. Increase the Melange epoch (APK revision) when changing packaging or dependencies without changing Sysdig's version; reset it when the upstream version changes. Confirm Renovate detects both source dependencies in its dashboard.
+- Clang 19 and the Wolfi package list are intentionally controlled. Daily CI rebuilds pick up rolling Wolfi updates; these are not bit-for-bit reproducible.
+- Keep modern eBPF enabled and legacy engines disabled. Build on Ubuntu 24.04 until the rolling runner supports all build dependencies.
+- Require build, Trivy and both runtime tests before merging. Test downstream capture analysis before promoting a new digest to consumers. Update required status checks if their names change.
+- The Trivy gate rejects fixable high/critical vulnerabilities. Review unfixed vulnerabilities separately; the scan does not prove that all source dependencies are indexed.
+
+## Compatibility history
+
+The prior image used Falco libs 0.21.0 with backports [#2893](https://github.com/falcosecurity/libs/pull/2893) and [#3119](https://github.com/falcosecurity/libs/pull/3119). Libs 0.26.1 includes both fixes and [#3021](https://github.com/falcosecurity/libs/pull/3021), so the backports and socket helper adaptation are removed in this candidate. Sysdig API compatibility with the newer libraries must be established in CI. The system yaml-cpp target adaptation is retained.
+
+Known-good rollback image (validated on Linux 7.0.0-1020-azure):
+
 ```text
-Hello world!
+ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf@sha256:0822746769b5febffeb674f6007e8ce114da4c6a1002b11cc0522fc844aa9b70
 ```
 
----
-
-## Troubleshooting
-
-**Error: `ERROR: unable to lock database`**
-If a build fails halfway, sometimes temporary lock files persist.
-- **Fix:** Run `rm -rf packages/` and try building again.
-
-**Error: `unsatisfiable constraints`**
-Apko cannot find your package.
-- **Fix:** Ensure you built the Melange package for the same architecture (`--arch`) that you are trying to build the Apko image for.
-- **Fix:** Ensure `apko.yaml` contains the local repository definition:
-  ```yaml
-  repositories:
-    - '@local ./packages'
-  ```
+Do not delete the known-good digest while evaluating the upgrade. On failure, keep consumers pinned to it and investigate CI logs before changing release aliases.

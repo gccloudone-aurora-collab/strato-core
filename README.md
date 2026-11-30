@@ -1,39 +1,35 @@
-# apko-melange-devops-hello-world
+# Sysdig Modern BPF
 
-<!---
-Note: Do NOT edit README.md directly. Edit .github/README.tpl.md instead.
--->
+[![Release](https://github.com/gccloudone-aurora-collab/sysdig-modern-bpf/actions/workflows/release.yaml/badge.svg)](https://github.com/gccloudone-aurora-collab/sysdig-modern-bpf/actions/workflows/release.yaml)
 
-[![CI status](https://github.com/KingBain/apko-melange-devops-hello-world/actions/workflows/release.yaml/badge.svg)](https://github.com/KingBain/apko-melange-devops-hello-world/actions/workflows/release.yaml)
+A downstream OCI distribution of the open-source Sysdig CLI, built from pinned upstream sources with Melange and Apko on Wolfi. It enables modern eBPF capture without a legacy kernel module or driver loader. Only Linux AMD64 is currently supported.
 
-Hello, world!
-
-## Get It!
-
-The image is available on `ghcr.io`:
+## Usage
 
 ```bash
-docker pull ghcr.io/kingbain/apko-melange-devops-hello-world:latest
+docker pull ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf:latest
+docker run --rm ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf:latest --version
 ```
 
-## Supported tags
+Run a host capture and replay test on a Linux host with BTF and Docker:
 
-| Tag | Arch |
-| --- | ---- |
-| `latest` | `amd64` `arm64` `arm` |
-| `20261118` | `amd64` `arm64` `arm` |
+```bash
+bash tests/smoke-test.sh ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf:latest
+```
 
-## Signing
-    
-To verify the image, download <a href="https://github.com/sigstore/cosign">cosign</a> and run:
+The capture container runs privileged. Use only a trusted, digest-pinned image on a host you administer. Capture files may contain sensitive process or network information.
+
+## Releases
+
+The release workflow builds daily and on main changes. It scans the exact candidate with Trivy and requires capture/replay on Ubuntu 24.04 and ubuntu-latest before publishing. Cosign signs the digest before the rolling tags are promoted.
+
+Tags: `latest`, UTC date (`YYYYMMDD` and `YYYYMMDD-amd64`), package version (for example, `0.41.4-r2`), and unique `sha-<commit>-<run-id>-<attempt>`. Rolling tags are mutable; pin digests for deployments.
 
 ```bash
 cosign verify \
-  --certificate-identity "https://github.com/KingBain/apko-melange-devops-hello-world/.github/workflows/release.yaml@refs/heads/main" \
+  --certificate-identity "https://github.com/gccloudone-aurora-collab/sysdig-modern-bpf/.github/workflows/release.yaml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  ghcr.io/kingbain/apko-melange-devops-hello-world:20261118 | jq
+  ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf:latest
 ```
 
-## Build
-
-This image is built with [melange](https://github.com/chainguard-dev/melange) and [apko](https://github.com/chainguard-dev/apko).
+See [BUILD.md](BUILD.md) for build and maintenance instructions, [CHANGELOG.md](CHANGELOG.md) for changes, and [SECURITY.md](SECURITY.md) for reporting security issues.

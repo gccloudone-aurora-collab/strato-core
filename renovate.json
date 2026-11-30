@@ -1,4 +1,50 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:best-practices"]
+  "extends": [
+    "config:best-practices"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^melange\\.yaml$/"
+      ],
+      "matchStrings": [
+        "\\n  version: (?<currentValue>\\d+\\.\\d+\\.\\d+)[\\s\\S]*?expected-commit: (?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "draios/sysdig",
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^melange\\.yaml$/"
+      ],
+      "matchStrings": [
+        "libs_version=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s+libs_commit=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "falcosecurity/libs",
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchPackageNames": [
+        "draios/sysdig",
+        "falcosecurity/libs"
+      ],
+      "pinDigests": true,
+      "automerge": false,
+      "dependencyDashboardApproval": true,
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
+      "matchDepTypes": [
+        "github-runner"
+      ],
+      "enabled": false
+    }
+  ]
 }

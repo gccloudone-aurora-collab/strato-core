@@ -118,4 +118,3 @@ test:
       runs: |
         sysdig --version
         sysdig --help | grep -F -- --modern-bpf
-

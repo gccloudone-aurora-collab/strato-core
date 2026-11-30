@@ -4,169 +4,71 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - README.md
+      - '**.md'
   schedule:
     - cron: '0 0 * * *'
-  workflow_dispatch: {}
+  workflow_dispatch:
 
-concurrency: release
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  # ------------------------------------------------------------
-  # Job 1: Setup - Define Metadata AND Arch list here
-  # ------------------------------------------------------------
-  setup:
-    name: Setup
-    runs-on: ubuntu-24.04
-    permissions: {}
-    outputs:
-      snapshot-date: ${{ steps.snapshot.outputs.date }}
-      snapshot-epoch: ${{ steps.snapshot.outputs.epoch }}
-      image-repo: ${{ steps.snapshot.outputs.image_repo }}
-      # Define the suffixes here so we only change it in one place if we add more
-      arch-suffixes: "amd64"
-    steps:
-      - id: snapshot
-        run: |
-          echo "date=$(date -u +%Y%m%d)" >> $GITHUB_OUTPUT
-          echo "epoch=$(date +%s)" >> $GITHUB_OUTPUT
-          echo "image_repo=ghcr.io/${GITHUB_REPOSITORY,,}" >> $GITHUB_OUTPUT
-          # We don't need to echo arch-suffixes to output because we hardcoded it in the yaml outputs above,
-          # but if you wanted it dynamic you could echo it here.
+  validate:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/build.yaml
 
-  # ------------------------------------------------------------
-  # Job 2: Build (Unchanged, but for context)
-  # ------------------------------------------------------------
-  build:
-    name: Build & Push (${{ matrix.arch }})
-    needs: setup
-    runs-on: ubuntu-24.04
+  publish:
+    name: Sign and publish validated image
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
       id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            tag_suffix: amd64
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-      - uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
-      - uses: chainguard-dev/actions/melange-build@3e8a2a226fad9e1ecbf2d359b8a7697554a4ac6d # v1.5.10
         with:
-          sign-with-temporary-key: true
-          signing-key-path: melange.rsa
-          config: melange.yaml
-          archs: ${{ matrix.arch }}
-      - uses: chainguard-images/actions/apko-build@95c64af473be476d6169619eb2f372e72b3a1562 # v1.0.11
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          config: apko.yaml
-          tag: ${{ needs.setup.outputs.image-repo }}:${{ needs.setup.outputs.snapshot-date }}
-          keyring-append: melange.rsa.pub
-          archs: ${{ matrix.arch }}
-          source-date-epoch: ${{ needs.setup.outputs.snapshot-epoch }}
-      - name: Login to GHCR
-        run: echo "${{ github.token }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-      - name: Push image
-        run: |
-          LOAD_OUTPUT=$(docker load < output.tar)
-          LOADED_TAG=$(echo "$LOAD_OUTPUT" | grep "Loaded image" | cut -d' ' -f3)
-          TARGET_TAG="${{ needs.setup.outputs.image-repo }}:${{ needs.setup.outputs.snapshot-date }}-${{ matrix.tag_suffix }}"
-          docker tag "$LOADED_TAG" "$TARGET_TAG"
-          docker push "$TARGET_TAG"
-
-  # ------------------------------------------------------------
-  # Job 3: Manifest - Dynamic Looping
-  # ------------------------------------------------------------
-  manifest:
-    name: Publish multi-arch manifest
-    needs: [setup, build]
-    runs-on: ubuntu-24.04
-    permissions:
-      packages: write
-      id-token: write
-
-    steps:
+          name: sysdig-image
       - uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
       - name: Login to GHCR
-        run: echo "${{ github.token }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-
-      - name: Create and Push Manifests
         env:
-          # Pull inputs from setup job
-          REPO: ${{ needs.setup.outputs.image-repo }}
-          DATE_TAG: ${{ needs.setup.outputs.snapshot-date }}
-          SUFFIXES: ${{ needs.setup.outputs.arch-suffixes }} # "amd64 arm64 arm"
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish unique build and sign before promoting aliases
         run: |
-          # 1. Construct the list of source images dynamically
-          # Result example: "repo:date-amd64 repo:date-arm64 repo:date-arm"
-          SOURCE_IMAGES=""
-          for suffix in $SUFFIXES; do
-            SOURCE_IMAGES="$SOURCE_IMAGES $REPO:$DATE_TAG-$suffix"
+          set -euo pipefail
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          unique="sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          version=$(awk '/^  version:/ {print $2; exit}' melange.yaml)
+          epoch=$(awk '/^  epoch:/ {print $2; exit}' melange.yaml)
+          date_tag=$(date -u +%Y%m%d)
+          test -n "$version"
+          test -n "$epoch"
+
+          docker load < output.tar
+          docker tag sysdig-modern-bpf:ci-amd64 "$repo:$unique"
+          docker push "$repo:$unique"
+          digest_ref=$(docker image inspect "$repo:$unique" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$repo@" | head -1)
+          test -n "$digest_ref"
+          cosign sign --yes "$digest_ref"
+
+          # Copy the signed manifest without converting it to an OCI index.
+          for tag in "${date_tag}-amd64" "$date_tag" "${version}-r${epoch}" latest; do
+            docker buildx imagetools create --prefer-index=false --tag "$repo:$tag" "$digest_ref"
+            # Ensure aliases reference the same signed manifest.
+            actual=$(docker buildx imagetools inspect "$repo:$tag" --format '{{json .Manifest}}' | jq -r '.digest')
+            test "$actual" = "${digest_ref#*@}"
           done
 
-          # 2. Define the target tags we want to create (Date AND Latest)
-          TARGETS="$REPO:$DATE_TAG $REPO:latest"
-
-          # 3. Loop through targets to create, annotate, and push
-          for target in $TARGETS; do
-            echo "Creating manifest for $target..."
-            
-            # Create the manifest
-            # $SOURCE_IMAGES expands to the list of 3 images we built
-            docker manifest create $target $SOURCE_IMAGES
-
-            # Special Annotation for ARMv7
-            # We explicitly check if 'arm' was in our suffixes list to ensure safety
-            if [[ "$SUFFIXES" == *"arm"* ]]; then
-               echo "Annotating armv7..."
-               docker manifest annotate $target $REPO:$DATE_TAG-arm --os linux --arch arm --variant v7
-            fi
-
-            # Push
-            docker manifest push $target
-            cosign sign --yes "$target"
-          done
-
-  # ------------------------------------------------------------
-  # Job 4: Generate README (Use the template method discussed)
-  # ------------------------------------------------------------
-  generate-readme:
-    name: Generate README
-    needs: [setup, manifest]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Convert App token
-        id: create_token 
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.APKO_MELANGE_DEVOPS_BOT_ID }}
-          private-key: ${{ secrets.APKO_MELANGE_DEVOPS_BOT_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          owner: ${{ github.repository_owner }}
-
-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-        with:
-          token: ${{ steps.create_token.outputs.token }}
-
-      - name: Generate README from template
-        env:
-          GITHUB_REPO: ${{ github.repository }}
-          REPO_NAME: ${{ github.event.repository.name }}
-          IMAGE_REPO: ${{ needs.setup.outputs.image-repo }}
-          TAG: ${{ needs.setup.outputs.snapshot-date }}
-          DESCRIPTION: "Hello, world!"
-          WORKFLOW_URL: "${{ github.server_url }}/${{ github.repository }}/actions/workflows/release.yaml"
-        run: envsubst < .github/README.tpl.md > README.md
-        
-      - uses: stefanzweifel/git-auto-commit-action@04702edda442b2e678b25b537cec683a1493fcb9 # v7
-        env:
-          GITHUB_TOKEN: ${{ steps.create_token.outputs.token }}
-        with:
-          commit_message: "docs: update README for release ${{ needs.setup.outputs.snapshot-date }}"
-          file_pattern: README.md
+          printf '### Validated and signed image\n\n`%s`\n\nBuild tag: `%s`\n' "$digest_ref" "$unique" >> "$GITHUB_STEP_SUMMARY"
