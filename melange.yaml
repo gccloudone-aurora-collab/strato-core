@@ -27,10 +27,12 @@ environment:
       - cmake
       - elfutils-dev
       - git
+      - libbpf-dev
       - linux-headers
       - luajit-dev
       - ncurses-dev
       - pkgconf
+      - yaml-cpp-dev
       - zlib-dev
 
 pipeline:
@@ -77,6 +79,8 @@ pipeline:
         -DBUILD_SYSDIG_GVISOR=OFF \
         -DMODERN_CLANG_EXE="$clang_bpf" \
         -DMODERN_BPFTOOL_EXE="$bpftool" \
+        -DUSE_BUNDLED_LIBBPF=OFF \
+        -DUSE_BUNDLED_YAMLCPP=OFF \
         -DUSE_BUNDLED_LIBELF=OFF \
         -DUSE_BUNDLED_ZLIB=OFF \
         -DUSE_BUNDLED_LUAJIT=OFF \
