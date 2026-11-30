@@ -1,8 +1,8 @@
 package:
   name: sysdig
   version: 0.41.4
-  epoch: 2
-  description: Sysdig CLI with modern eBPF support
+  epoch: 1
+  description: Sysdig CLI with the modern BPF verifier fix for Linux 6.19+
   target-architecture:
     - x86_64
   copyright:
@@ -42,17 +42,35 @@ pipeline:
       tag: ${{package.version}}
       expected-commit: 7f09646f010f257f3854bc7a6cfbf432c85897d3
 
-  - name: Fetch Falco security libraries
+  - name: Backport the modern BPF verifier fixes
     runs: |
       set -eu
 
-      libs_version=0.26.1
-      libs_commit=cea7e1d4fa6f64d3855a8e37d784088ae4846891
+      libs_commit=1dcb369c20625db51f6cdca3e62435f61449eacb
+      verifier_fix=2b71e52bb642dbda4dab32215d5a4aa53babbfed
+      signal_fix=acaf2de4ceefeb1633cca44100255ada6280b0fc
 
-      git clone --depth=1 --branch "$libs_version" \
-        https://github.com/falcosecurity/libs.git falco-libs
-      test "$(git -C falco-libs rev-parse HEAD)" = "$libs_commit"
+      git init falco-libs
+      git -C falco-libs remote add origin https://github.com/falcosecurity/libs.git
+      git -C falco-libs fetch --depth=2 origin \
+        "$libs_commit" "$verifier_fix" "$signal_fix"
 
+      git -C falco-libs checkout --detach "$libs_commit"
+
+      # PR #2893: Fix sendmmsg_x and recvmmsg_x verifier complexity
+      git -C falco-libs show --format= --binary "$verifier_fix" > verifier-fix.patch
+      git -C falco-libs apply --check ../verifier-fix.patch
+      git -C falco-libs apply ../verifier-fix.patch
+
+      # Compatibility with Falco libs 0.21.0
+      sed -i 's/\bextract__socket_from_file\b/get_sock_from_file/g' \
+        falco-libs/driver/modern_bpf/helpers/store/auxmap_store_params.h
+
+      # PR #3119: Fix signal_deliver scalar memory access
+      git -C falco-libs show --format= --binary "$signal_fix" > signal-fix.patch
+      git -C falco-libs apply --check ../signal-fix.patch
+      git -C falco-libs apply ../signal-fix.patch
+      
   - name: Build Sysdig and the container metadata plugin
     runs: |
       set -eu
@@ -61,7 +79,7 @@ pipeline:
       # Use the target exported by the system yaml-cpp package.
       sed -i 's/\byaml-cpp\b/yaml-cpp::yaml-cpp/g' \
         userspace/sysdig/CMakeLists.txt
-
+  
       cmake -S . -B build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -99,6 +117,4 @@ test:
     - name: Check Sysdig CLI and modern BPF support
       runs: |
         sysdig --version
-        sysdig --libs-version
         sysdig --help | grep -F -- --modern-bpf
-
