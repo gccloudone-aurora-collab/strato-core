@@ -39,10 +39,13 @@ environment:
       - glib-dev
       - jsoncpp-dev
       - libbpf-dev
+      - libcap-dev
       - libgcrypt-dev
       - libpcap-dev
       - libtbb-dev
+      - libxml2-dev
       - linux-headers
+      - lz4-dev
       - ninja-build
       - pcre2-dev
       - pkgconf
@@ -50,7 +53,9 @@ environment:
       - re2-dev
       - uthash
       - valijson-dev
+      - xxhash-dev
       - zlib-dev
+      - zstd-dev
 
 pipeline:
   - uses: git-checkout
@@ -87,16 +92,20 @@ pipeline:
         -DBUILD_LIBSINSP_EXAMPLES=OFF \
         -DMODERN_CLANG_EXE="$(command -v clang-19)" \
         -DMODERN_BPFTOOL_EXE="$(command -v bpftool)"
+
       cmake --build build-libs --parallel 2
       DESTDIR="$PWD/stage-libs" cmake --install build-libs
+
       # Make headers, pkg-config metadata and libraries available to the next build.
       cp -a stage-libs/usr/. /usr/
+
       grep -E '^#define HAS_ENGINE_MODERN_BPF([[:space:]]|$)' \
         stage-libs/usr/include/falcosecurity/libscap/scap_config.h
 
   - name: Enable library discovery for the headless build
     runs: |
       set -eu
+
       # In 1.0.0 the library lookup is gated on the GUI, even though the CLI
       # and its event dissector need the same libraries. Expand only that gate.
       python3 - <<'PY'
@@ -113,6 +122,7 @@ pipeline:
   - name: Build the CLI, capture helper and event dissector
     runs: |
       set -eu
+
       cmake -S . -B build -G Ninja \
         -DCMAKE_MAKE_PROGRAM=/usr/lib/ninja-build/bin/ninja \
         -DCMAKE_BUILD_TYPE=Release \
@@ -120,38 +130,67 @@ pipeline:
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON \
+        -DBUILD_strato=ON \
+        -DBUILD_dumpcalls=ON \
         -DBUILD_wireshark=OFF \
         -DBUILD_stratoshark=OFF \
         -DBUILD_tshark=OFF \
-        -DBUILD_strato=ON \
         -DBUILD_sharkd=OFF \
-        -DBUILD_dumpcalls=ON \
         -DBUILD_falcodump=OFF \
         -DBUILD_sshdig=OFF \
+        -DBUILD_rawshark=OFF \
+        -DBUILD_dumpcap=OFF \
+        -DBUILD_text2pcap=OFF \
+        -DBUILD_mergecap=OFF \
+        -DBUILD_reordercap=OFF \
+        -DBUILD_editcap=OFF \
+        -DBUILD_capinfos=OFF \
+        -DBUILD_captype=OFF \
+        -DBUILD_randpkt=OFF \
+        -DBUILD_dftest=OFF \
+        -DBUILD_dcerpcidl2wrs=OFF \
+        -DBUILD_androiddump=OFF \
+        -DBUILD_sshdump=OFF \
+        -DBUILD_ciscodump=OFF \
+        -DBUILD_dpauxmon=OFF \
+        -DBUILD_randpktdump=OFF \
+        -DBUILD_wifidump=OFF \
+        -DBUILD_sdjournal=OFF \
+        -DBUILD_udpdump=OFF \
+        -DBUILD_mmdbresolve=OFF \
         -DENABLE_SINSP=ON \
+        -DENABLE_PLUGINS=ON \
         -DENABLE_LUA=OFF \
         -DENABLE_APPLICATION_BUNDLE=OFF \
         -DSTRATOSHARK_EXTCAP_INSTALL_LIBDIR=libexec/strato-core/extcap/stratoshark
+
       cmake --build build --parallel 2 --target strato dumpcalls falco-events
 
   - name: Install runtime files
     runs: |
       set -eu
       dest="${{targets.destdir}}"
+
       install -d "$dest/usr/bin" "$dest/usr/lib" \
         "$dest/usr/libexec/strato-core" "$dest/usr/share/licenses/strato-core"
+
       # Preserve the generated runtime layout: the CLI discovers its dissector
       # under plugins/stratoshark/<ABI>/epan. Dereference build-tree symlinks.
       cp -aL build/run/. "$dest/usr/libexec/strato-core/"
+
       # Copy only our staged capture libraries, never the builder's system libs.
       cp -a stage-libs/usr/lib/*.so* "$dest/usr/lib/"
+
       ln -s ../libexec/strato-core/strato "$dest/usr/bin/strato"
       ln -s ../libexec/strato-core/extcap/stratoshark/dumpcalls "$dest/usr/bin/dumpcalls"
+
       install -m644 COPYING "$dest/usr/share/licenses/strato-core/COPYING"
       install -m644 capture-libs/LICENSE \
         "$dest/usr/share/licenses/strato-core/capture-libs-LICENSE"
+
       test -x "$dest/usr/libexec/strato-core/strato"
       test -x "$dest/usr/libexec/strato-core/extcap/stratoshark/dumpcalls"
+
       find "$dest/usr/libexec/strato-core/plugins" -name 'falco-events.so' \
         | grep -q .
 
@@ -162,12 +201,17 @@ test:
     - name: Check offline CLI and event fields
       runs: |
         set -eu
+
         export STRATOSHARK_RUN_FROM_BUILD_DIRECTORY=1
         export LD_LIBRARY_PATH=/usr/libexec/strato-core:/usr/lib
+
         strato --version
         strato -G fields > /tmp/capture-fields.tsv
+
         grep -F 'proc.exepath' /tmp/capture-fields.tsv
         grep -F 'evt.rawres' /tmp/capture-fields.tsv
+
         test -x /usr/bin/dumpcalls
+
         # A real dumpcalls capture needs a privileged Linux runtime test.
         # Its startup probes the kernel before processing even --help/--version.
