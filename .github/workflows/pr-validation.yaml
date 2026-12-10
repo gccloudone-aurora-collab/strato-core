@@ -160,5 +160,10 @@ jobs:
           docker load < output.tar
           docker image inspect "${IMAGE_TAG}-${IMAGE_ARCH}" >/dev/null
 
+      - name: Install Bats
+        run: sudo apt-get update && sudo apt-get install --yes bats
+
       - name: Validate modern eBPF capture and replay
-        run: bash tests/smoke-test.sh "${IMAGE_TAG}-${IMAGE_ARCH}"
+        env:
+          STRATO_TEST_IMAGE: ${{ env.IMAGE_TAG }}-${{ env.IMAGE_ARCH }}
+        run: bats --print-output-on-failure tests/*.bats

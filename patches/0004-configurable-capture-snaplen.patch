@@ -1,0 +1,26 @@
+--- a/extcap/dumpcalls.cpp
++++ b/extcap/dumpcalls.cpp
+@@ -440,6 +440,23 @@
+ 
+ if (extcap_conf->capture || extcap_conf->capture_filter) {
+         bool builtin_capture = false;
++
++        const char *snaplen_env = g_getenv("STRATO_SNAPLEN");
++        guint64 snaplen = 256;
++
++        if (snaplen_env != NULL) {
++            char *end = NULL;
++            snaplen = g_ascii_strtoull(snaplen_env, &end, 10);
++
++            if (!g_ascii_isdigit(snaplen_env[0]) ||
++                *end != 0 ||
++                snaplen < 80 || snaplen > 512) {
++                ws_warning("STRATO_SNAPLEN must be between 80 and 512");
++                goto end;
++            }
++        }
++
++        inspector.set_snaplen(static_cast<uint32_t>(snaplen));
+ 
+         try {
+             auto plugin = inspector.register_plugin(

@@ -1,0 +1,93 @@
+--- a/extcap/dumpcalls.cpp
++++ b/extcap/dumpcalls.cpp
+@@ -440,6 +440,21 @@
+ 
+ if (extcap_conf->capture || extcap_conf->capture_filter) {
+         bool builtin_capture = false;
++
++        try {
++            auto plugin = inspector.register_plugin(
++                "/usr/lib/strato-core/libcontainer.so");
++            std::string error;
++            if (!plugin->init("{}", error)) {
++                throw sinsp_exception(error);
++            }
++
++            // Preserve internal metadata events in the capture.
++            inspector.set_internal_events_mode(true);
++        } catch (const sinsp_exception& e) {
++            ws_warning("Container plugin initialization failed: %s", e.what());
++            goto end;
++        }
+ 
+ #ifdef DEBUG_SINSP
+         inspector.set_debug_mode(true);
+--- a/plugins/epan/falco_events/sinsp-span.cpp
++++ b/plugins/epan/falco_events/sinsp-span.cpp
+@@ -52,6 +52,7 @@
+ #include "sinsp-span.h"
+ 
+ #include <libsinsp/sinsp.h>
++#include <libsinsp/plugin_filtercheck.h>
+ 
+ typedef struct sinsp_source_info_t {
+     sinsp_plugin *source;
+@@ -163,6 +164,21 @@
+ sinsp_span_t *create_sinsp_span()
+ {
+     sinsp_span_t *span = new sinsp_span_t();
++
++    try {
++        auto plugin = span->inspector.register_plugin(
++            "/usr/lib/strato-core/libcontainer.so");
++
++        std::string error;
++        if (!plugin->init("{}", error)) {
++            throw sinsp_exception(error);
++        }
++
++        span->filter_checks.add_filter_check(
++            std::make_unique<sinsp_filter_check_plugin>(plugin));
++    } catch (const sinsp_exception& e) {
++        g_error("Container plugin initialization failed: %s", e.what());
++    }
+     span->inspector.set_internal_events_mode(true);
+     span->inspector.set_buffer_format(sinsp_evt::PF_EOLS_COMPACT);
+ 
+@@ -228,6 +244,7 @@
+         { "user", SSC_USER },
+         { "group", SSC_GROUP },
+         { "container", SSC_CONTAINER },
++        { "container (plugin)", SSC_CONTAINER },
+         { "fd", SSC_FD },
+         { "fs.path", SSC_FS },
+         // syslog collides with the dissector
+@@ -450,8 +467,18 @@
+ 
+         for (int i = 0; i < fci->m_nfields; i++) {
+             const filtercheck_field_info *ffi = &fci->m_fields[i];
++
++            if (fci->m_name == "container (plugin)" &&
++                ffi->m_name != "container.id" &&
++                ffi->m_name != "container.name" &&
++                ffi->m_name != "container.image.repository" &&
++                ffi->m_name != "container.image.tag" &&
++                ffi->m_name != "container.image.id" &&
++                ffi->m_name != "container.full_id") {
++                continue;
++            }
+ #if SINSP_CHECK_VERSION(0, 18, 1)
+-            if (ffi->m_flags == filtercheck_field_flags::EPF_NONE || ffi->m_flags == filtercheck_field_flags::EPF_NO_PTR_STABILITY) {
++            if ((ffi->m_flags & ~(filtercheck_field_flags::EPF_NO_PTR_STABILITY | filtercheck_field_flags::EPF_FORMAT_SUGGESTED)) == 0) {
+ #else
+             if (ffi->m_flags == filtercheck_field_flags::EPF_NONE) {
+ #endif
+@@ -1068,7 +1095,7 @@
+         auto ffi = ssi->syscall_filter_fields[fc_idx];
+ 
+ #if SINSP_CHECK_VERSION(0, 18, 0)
+-        if ((ffi->m_flags == filtercheck_field_flags::EPF_NONE || ffi->m_flags == filtercheck_field_flags::EPF_NO_PTR_STABILITY) && values[0].len > 0) {
++        if (((ffi->m_flags & ~(filtercheck_field_flags::EPF_NO_PTR_STABILITY | filtercheck_field_flags::EPF_FORMAT_SUGGESTED)) == 0) && values[0].len > 0) {
+ #else
+         if (ffi->m_flags == filtercheck_field_flags::EPF_NONE && values[0].len > 0) {
+ #endif

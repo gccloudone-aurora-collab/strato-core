@@ -8,6 +8,7 @@ melange build melange.yaml --signing-key melange.rsa --arch x86_64
 apko build apko.yaml sysdig-modern-bpf:ci output.tar \
   --keyring-append melange.rsa.pub --arch x86_64
 docker load < output.tar
+sudo apt-get install --yes bats
 bash tests/smoke-test.sh sysdig-modern-bpf:ci-amd64
 ```
 
@@ -34,3 +35,6 @@ ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf@sha256:0822746769b5febffeb674
 ```
 
 Do not delete the known-good digest while evaluating the upgrade. On failure, keep consumers pinned to it and investigate CI logs before changing release aliases.
+
+See [image validation](tests/README.md) for the Bats test groups and
+[source patches](patches/README.md) for the ordered build patches.

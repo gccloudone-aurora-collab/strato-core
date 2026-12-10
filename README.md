@@ -33,3 +33,6 @@ cosign verify \
 ```
 
 See [BUILD.md](BUILD.md) for build and maintenance instructions, [CHANGELOG.md](CHANGELOG.md) for changes, and [SECURITY.md](SECURITY.md) for reporting security issues.
+
+See [image validation](tests/README.md) for the Bats test groups and
+[source patches](patches/README.md) for the ordered build patches.
