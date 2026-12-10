@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -20,7 +19,9 @@ uname -a
 test -r /sys/kernel/btf/vmlinux
 
 echo "=== Strato version ==="
-docker run --rm --user 65532:65532 "$IMAGE" --version
+docker run --rm \
+  --user 65532:65532 \
+  "$IMAGE" --version
 
 echo "=== Validate Falco event dissector ==="
 
@@ -36,14 +37,18 @@ cat "$CAPTURE_DIR/plugins.txt"
 grep -F 'falco-events.so' "$CAPTURE_DIR/plugins.txt"
 
 echo "=== Validate system-call fields ==="
-docker run --rm --user 65532:65532 "$IMAGE" \
-  -G fields > "$CAPTURE_DIR/fields.txt"
+
+docker run --rm \
+  --user 65532:65532 \
+  "$IMAGE" -G fields > "$CAPTURE_DIR/fields.txt"
 
 grep -F 'proc.exepath' "$CAPTURE_DIR/fields.txt"
 grep -F 'evt.rawres' "$CAPTURE_DIR/fields.txt"
 grep -F 'evt.type' "$CAPTURE_DIR/fields.txt"
+grep -F 'evt.buffer' "$CAPTURE_DIR/fields.txt"
 
 echo "=== Detect modern eBPF interface ==="
+
 docker run --rm --privileged \
   --entrypoint /usr/bin/dumpcalls \
   -v /proc:/host/proc:ro \
@@ -55,7 +60,10 @@ cat "$CAPTURE_DIR/interfaces.txt"
 grep -F 'modern_bpf' "$CAPTURE_DIR/interfaces.txt"
 
 echo "=== Capture on host kernel ==="
+
 docker run -d --init --name "$NAME" --privileged \
+  --pid=host \
+  --network=host \
   --entrypoint /usr/bin/dumpcalls \
   -v /proc:/host/proc:ro \
   -v /sys:/host/sys:ro \
@@ -82,13 +90,47 @@ done
 
 test -s "$CAPTURE_DIR/test.scap"
 
-# Generate activity while capture is running.
+echo "=== Generate system-call activity ==="
+
 for attempt in $(seq 1 10); do
   ls /proc >/dev/null
   sleep 1
 done
 
+echo "=== Generate known UDP payload ==="
+
+python3 - "$CAPTURE_DIR/expected-payload.hex" <<'PY'
+import os
+import socket
+import sys
+import time
+from pathlib import Path
+
+# Generate a binary payload exceeding the original 80-byte snaplen.
+payload = os.urandom(192)
+
+Path(sys.argv[1]).write_text(payload.hex() + "\n")
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+    receiver.bind(("127.0.0.1", 0))
+    receiver.settimeout(5)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        for _ in range(3):
+            sender.sendto(payload, receiver.getsockname())
+
+            received, _ = receiver.recvfrom(4096)
+
+            if received != payload:
+                raise SystemExit("UDP payload mismatch")
+
+            time.sleep(1)
+
+print(f"Successfully transmitted {len(payload)} bytes over UDP")
+PY
+
 echo "=== Stop capture ==="
+
 docker stop --timeout 20 "$NAME"
 docker logs "$NAME"
 
@@ -102,15 +144,19 @@ if [[ "$EXIT_CODE" != "0" ]]; then
   echo "ERROR: Capture container did not shut down gracefully"
   exit 1
 fi
+
 test -s "$CAPTURE_DIR/test.scap"
 
 echo "=== Prepare capture for non-root replay ==="
+
 sudo chmod 644 "$CAPTURE_DIR/test.scap"
 ls -lh "$CAPTURE_DIR/test.scap"
 
 echo "=== Replay captured events ==="
+
 docker run --rm \
   --user 65532:65532 \
+  --network none \
   -v "$CAPTURE_DIR:/capture:ro" \
   "$IMAGE" \
   -r /capture/test.scap \
@@ -122,4 +168,65 @@ docker run --rm \
 grep -q '[^[:space:]]' "$CAPTURE_DIR/events.txt"
 head -20 "$CAPTURE_DIR/events.txt"
 
+echo "=== Validate captured network payload ==="
+
+docker run --rm \
+  --user 65532:65532 \
+  --network none \
+  -v "$CAPTURE_DIR:/capture:ro" \
+  "$IMAGE" \
+  -r /capture/test.scap \
+  -n \
+  -Y 'evt.type in {"sendto", "recvfrom"} and evt.rawres == 192 and evt.buffer' \
+  -T fields \
+  -E occurrence=f \
+  -e evt.type \
+  -e evt.buffer > "$CAPTURE_DIR/payloads.tsv"
+
+python3 - "$CAPTURE_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+
+expected = bytes.fromhex(
+    (directory / "expected-payload.hex").read_text().strip()
+)
+
+matched = set()
+
+for line in (directory / "payloads.tsv").read_text().splitlines():
+    fields = line.split("\t")
+
+    if len(fields) != 2:
+        continue
+
+    event, encoded = fields
+
+    try:
+        captured = bytes.fromhex(encoded.replace(":", ""))
+    except ValueError:
+        continue
+    print(
+        f"Event: {event}, "
+        f"expected: {len(expected)} bytes, "
+        f"captured: {len(captured)} bytes, "
+        f"match: {captured == expected}"
+    )
+    if captured == expected:
+        matched.add(event)
+
+required = {"sendto", "recvfrom"}
+missing = required - matched
+
+if missing:
+    raise SystemExit(
+        f"ERROR: Complete UDP payload not recovered for: {sorted(missing)}"
+    )
+
+print(f"Successfully recovered all {len(expected)} payload bytes")
+print("Validated outbound and inbound UDP buffers")
+PY
+
+echo "Network payload capture and replay passed."
 echo "Modern eBPF capture and replay passed."

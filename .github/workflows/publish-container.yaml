@@ -26,6 +26,11 @@ jobs:
     name: Build container (AMD64)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      epoch: ${{ steps.metadata.outputs.epoch }}
+
     permissions:
       contents: read
     steps:
@@ -35,7 +40,32 @@ jobs:
 
       - name: Build metadata
         id: metadata
-        run: echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+
+          version=$(awk '/^  version:/ {print $2; exit}' melange.yaml)
+          epoch="$GITHUB_RUN_NUMBER"
+          source_date_epoch=$(git show -s --format=%ct HEAD)
+
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$epoch" =~ ^[0-9]+$ ]]
+
+          # Assign the downstream package revision.
+          sed -i -E "s/^  epoch: [0-9]+$/  epoch: $epoch/" melange.yaml
+
+          test "$(awk '/^  epoch:/ {print $2; exit}' melange.yaml)" = "$epoch"
+
+          {
+            echo "version=$version"
+            echo "epoch=$epoch"
+            echo "source_date_epoch=$source_date_epoch"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Upstream version: $version"
+          echo "Package epoch: $epoch"
+          echo "Package revision: ${version}-r${epoch}"
+
+          head -10 melange.yaml
 
       - name: Build Strato Core package
         uses: chainguard-dev/actions/melange-build@3e8a2a226fad9e1ecbf2d359b8a7697554a4ac6d # v1.5.10
@@ -52,7 +82,7 @@ jobs:
           tag: ${{ env.IMAGE_TAG }}
           keyring-append: melange.rsa.pub
           archs: x86_64
-          source-date-epoch: ${{ steps.metadata.outputs.epoch }}
+          source-date-epoch: ${{ steps.metadata.outputs.source_date_epoch }}
 
       - name: Verify image and calculate checksum
         run: |
@@ -212,19 +242,29 @@ jobs:
 
       - name: Calculate image tags
         id: metadata
+        env:
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+          PACKAGE_EPOCH: ${{ needs.build.outputs.epoch }}
         run: |
+          set -euo pipefail
+
           repo="ghcr.io/${GITHUB_REPOSITORY,,}"
-          version=$(awk '/^  version:/ {print $2; exit}' melange.yaml)
-          epoch=$(awk '/^  epoch:/ {print $2; exit}' melange.yaml)
+
+          version="$PACKAGE_VERSION"
+          epoch="$PACKAGE_EPOCH"
+
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$epoch" =~ ^[0-9]+$ ]]
+
           major="${version%%.*}"
           minor="${version%.*}"
           revision="${version}-r${epoch}"
+
           build_version="${revision}-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           sha_tag="sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           candidate="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           date_tag=$(date -u +%Y%m%d)
+
           {
             echo "repo=$repo"
             echo "major=$major"
