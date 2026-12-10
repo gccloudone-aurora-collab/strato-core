@@ -204,6 +204,13 @@ pipeline:
       # under plugins/stratoshark/<ABI>/epan. Dereference build-tree symlinks.
       cp -aL build/run/. "$dest/usr/libexec/strato-core/"
 
+      # Install upstream JSON protocol dictionaries.
+      install -d "$dest/usr/libexec/strato-core/share/stratoshark/json"
+
+      install -m644 resources/protocols/json/*.txt \
+        resources/protocols/json/*.xml \
+        "$dest/usr/libexec/strato-core/share/stratoshark/json/"
+
       # Copy only our staged capture libraries, never the builder's system libs.
       cp -a stage-libs/usr/lib/*.so* "$dest/usr/lib/"
 
