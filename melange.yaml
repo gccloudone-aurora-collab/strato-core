@@ -266,6 +266,43 @@ pipeline:
       )
       PY
 
+  - name: Enable configurable capture snaplen
+    runs: |
+      set -eu
+
+      python3 - <<'PY'
+      from pathlib import Path
+
+      path = Path("extcap/dumpcalls.cpp")
+      text = path.read_text()
+
+      old = "        bool builtin_capture = false;"
+
+      new = """        bool builtin_capture = false;
+
+              const char *snaplen_env = g_getenv("STRATO_SNAPLEN");
+              guint64 snaplen = 256;
+
+              if (snaplen_env != NULL) {
+                  char *end = NULL;
+                  snaplen = g_ascii_strtoull(snaplen_env, &end, 10);
+
+                  if (!g_ascii_isdigit(snaplen_env[0]) ||
+                      *end != '\\\\0' ||
+                      snaplen < 80 || snaplen > 512) {
+                      ws_warning("STRATO_SNAPLEN must be between 80 and 512");
+                      goto end;
+                  }
+              }
+
+              inspector.set_snaplen(static_cast<uint32_t>(snaplen));"""
+
+      if text.count(old) != 1:
+          raise SystemExit("Expected capture initialization block not found")
+
+      path.write_text(text.replace(old, new, 1))
+      PY
+      
   - name: Build the CLI, capture helper and event dissector
     runs: |
       set -eu

@@ -20,6 +20,7 @@ accounts:
 environment:
   HOST_ROOT: /host
   STRATOSHARK_RUN_FROM_BUILD_DIRECTORY: '1'
+  STRATO_SNAPLEN: '256'
   LD_LIBRARY_PATH: /usr/libexec/strato-core:/usr/lib
   PATH: /usr/bin:/bin
 
