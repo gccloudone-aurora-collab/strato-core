@@ -1,7 +1,7 @@
 package:
   name: strato-core
   version: 1.0.0
-  epoch: 3
+  epoch: 0
   description: Headless system-call capture and analysis with modern eBPF
   target-architecture:
     - x86_64
@@ -288,7 +288,7 @@ pipeline:
                   snaplen = g_ascii_strtoull(snaplen_env, &end, 10);
 
                   if (!g_ascii_isdigit(snaplen_env[0]) ||
-                      *end != '\\\\0' ||
+                      *end != 0 ||
                       snaplen < 80 || snaplen > 512) {
                       ws_warning("STRATO_SNAPLEN must be between 80 and 512");
                       goto end;
