@@ -119,6 +119,32 @@ pipeline:
       path.write_text(text.replace(old, new, 1))
       PY
 
+  - name: Enable graceful shutdown for dumpcalls
+    runs: |
+      set -eu
+
+      python3 - <<'PY'
+      from pathlib import Path
+
+      path = Path("extcap/dumpcalls.cpp")
+      text = path.read_text()
+
+      old = "    if (extcap_conf->capture || extcap_conf->capture_filter) {"
+
+      new = """    if (extcap_conf->capture) {
+          if (!extcap_base_register_graceful_shutdown_cb(extcap_conf, NULL)) {
+              goto end;
+          }
+      }
+
+      if (extcap_conf->capture || extcap_conf->capture_filter) {"""
+
+      if text.count(old) != 1:
+          raise SystemExit("Expected capture block not found exactly once")
+
+      path.write_text(text.replace(old, new, 1))
+      PY
+
   - name: Build the CLI, capture helper and event dissector
     runs: |
       set -eu

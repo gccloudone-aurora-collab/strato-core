@@ -49,7 +49,7 @@ cat "$CAPTURE_DIR/interfaces.txt"
 grep -F 'modern_bpf' "$CAPTURE_DIR/interfaces.txt"
 
 echo "=== Capture on host kernel ==="
-docker run -d --name "$NAME" --privileged \
+docker run -d --init --name "$NAME" --privileged \
   --entrypoint /usr/bin/dumpcalls \
   -v /proc:/host/proc:ro \
   -v /sys:/host/sys:ro \
@@ -82,10 +82,19 @@ for attempt in $(seq 1 10); do
 done
 
 echo "=== Stop capture ==="
-docker stop --time 20 "$NAME"
+docker stop --timeout 20 "$NAME"
 docker logs "$NAME"
 
-test "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")" = "0"
+EXIT_CODE="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
+
+echo "Capture container exit code: $EXIT_CODE"
+
+docker inspect "$NAME" --format '{{json .State}}'
+
+if [[ "$EXIT_CODE" != "0" ]]; then
+  echo "ERROR: Capture container did not shut down gracefully"
+  exit 1
+fi
 test -s "$CAPTURE_DIR/test.scap"
 
 chmod 644 "$CAPTURE_DIR/test.scap"
