@@ -62,6 +62,8 @@ grep -F 'modern_bpf' "$CAPTURE_DIR/interfaces.txt"
 echo "=== Capture on host kernel ==="
 
 docker run -d --init --name "$NAME" --privileged \
+  --pid=host \
+  --network=host \
   --entrypoint /usr/bin/dumpcalls \
   -v /proc:/host/proc:ro \
   -v /sys:/host/sys:ro \
@@ -205,7 +207,12 @@ for line in (directory / "payloads.tsv").read_text().splitlines():
         captured = bytes.fromhex(encoded.replace(":", ""))
     except ValueError:
         continue
-
+    print(
+        f"Event: {event}, "
+        f"expected: {len(expected)} bytes, "
+        f"captured: {len(captured)} bytes, "
+        f"match: {captured == expected}"
+    )
     if captured == expected:
         matched.add(event)
 
