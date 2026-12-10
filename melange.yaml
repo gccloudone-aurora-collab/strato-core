@@ -1,7 +1,7 @@
 package:
   name: strato-core
   version: 1.0.0
-  epoch: 0
+  epoch: 1
   description: Headless system-call capture and analysis with modern eBPF
   target-architecture:
     - x86_64
@@ -14,6 +14,10 @@ vars:
   # Match the libraries used by Falco 0.45.2.
   capture-libs-version: 0.26.1
   capture-libs-sha256: 4ded90e99fe0ecdd50d63395e8c9a2333cfe1d839dcf4fdbbcc2201cf44628f6
+
+  # Match the container enrichment plugin used by Falco 0.45.2.
+  container-plugin-version: 0.7.6
+  container-plugin-sha256: 44d61eff009ed9b693ad065b07738d5b90cc264fe195d3d11a24e94e60e17bb1
 
 environment:
   contents:
@@ -102,6 +106,29 @@ pipeline:
       grep -E '^#define HAS_ENGINE_MODERN_BPF([[:space:]]|$)' \
         stage-libs/usr/include/falcosecurity/libscap/scap_config.h
 
+  - name: Fetch container metadata enrichment plugin
+    runs: |
+      set -eu
+
+      curl -fsSL \
+        "https://download.falco.org/plugins/stable/container-${{vars.container-plugin-version}}-linux-x86_64.tar.gz" \
+        -o container-plugin.tar.gz
+
+      echo "${{vars.container-plugin-sha256}}  container-plugin.tar.gz" \
+        | sha256sum -c -
+
+      mkdir -p container-plugin
+
+      tar -xzf container-plugin.tar.gz -C container-plugin
+
+      plugin="$(find container-plugin -type f -name libcontainer.so -print -quit)"
+
+      test -n "$plugin"
+      test -s "$plugin"
+
+      install -Dm755 "$plugin" \
+        stage-plugin/usr/lib/strato-core/libcontainer.so
+
   - name: Enable library discovery for the headless build
     runs: |
       set -eu
@@ -143,6 +170,100 @@ pipeline:
           raise SystemExit("Expected capture block not found exactly once")
 
       path.write_text(text.replace(old, new, 1))
+      PY
+
+  - name: Enable container metadata enrichment
+    runs: |
+      set -eu
+
+      python3 - <<'PY'
+      from pathlib import Path
+
+      def replace_once(path, old, new):
+          text = path.read_text()
+          if text.count(old) != 1:
+              raise SystemExit(f"Expected exactly one patch location in {path}: {old}")
+          path.write_text(text.replace(old, new, 1))
+
+      # Initialize the container plugin before opening the capture engine.
+      path = Path("extcap/dumpcalls.cpp")
+
+      old = """        bool builtin_capture = false;"""
+
+      new = """        bool builtin_capture = false;
+
+              try {
+                  auto plugin = inspector.register_plugin(
+                      "/usr/lib/strato-core/libcontainer.so");
+                  std::string error;
+                  if (!plugin->init("{}", error)) {
+                      throw sinsp_exception(error);
+                  }
+
+                  // Preserve internal metadata events in the capture.
+                  inspector.set_internal_events_mode(true);
+              } catch (const sinsp_exception& e) {
+                  ws_warning("Container plugin initialization failed: %s", e.what());
+                  goto end;
+              }"""
+
+      replace_once(path, old, new)
+
+      # Register the plugin's syscall extraction fields during replay.
+      path = Path("plugins/epan/falco_events/sinsp-span.cpp")
+
+      replace_once(
+          path,
+          "#include <libsinsp/sinsp.h>",
+          """#include <libsinsp/sinsp.h>
+      #include <libsinsp/plugin_filtercheck.h>"""
+      )
+
+      replace_once(
+          path,
+          "    sinsp_span_t *span = new sinsp_span_t();",
+          """    sinsp_span_t *span = new sinsp_span_t();
+
+          try {
+              auto plugin = span->inspector.register_plugin(
+                  "/usr/lib/strato-core/libcontainer.so");
+
+              std::string error;
+              if (!plugin->init("{}", error)) {
+                  throw sinsp_exception(error);
+              }
+
+              span->filter_checks.add_filter_check(
+                  std::make_unique<sinsp_filter_check_plugin>(plugin));
+          } catch (const sinsp_exception& e) {
+              g_error("Container plugin initialization failed: %s", e.what());
+          }"""
+      )
+
+      replace_once(
+          path,
+          '{ "container", SSC_CONTAINER },',
+          """{ "container", SSC_CONTAINER },
+              { "container (plugin)", SSC_CONTAINER },"""
+      )
+
+      # Initially expose only the container fields needed by our reports.
+      # Other plugin fields may require additional dissector support.
+      replace_once(
+          path,
+          "            const filtercheck_field_info *ffi = &fci->m_fields[i];",
+          """            const filtercheck_field_info *ffi = &fci->m_fields[i];
+
+                  if (fci->m_name == "container (plugin)" &&
+                      ffi->m_name != "container.id" &&
+                      ffi->m_name != "container.name" &&
+                      ffi->m_name != "container.image.repository" &&
+                      ffi->m_name != "container.image.tag" &&
+                      ffi->m_name != "container.image.id" &&
+                      ffi->m_name != "container.full_id") {
+                      continue;
+                  }"""
+      )
       PY
 
   - name: Build the CLI, capture helper and event dissector
@@ -204,8 +325,22 @@ pipeline:
       # under plugins/stratoshark/<ABI>/epan. Dereference build-tree symlinks.
       cp -aL build/run/. "$dest/usr/libexec/strato-core/"
 
+      # Install upstream JSON protocol dictionaries.
+      install -d "$dest/usr/libexec/strato-core/share/stratoshark/json"
+
+      install -m644 resources/protocols/json/*.txt \
+        resources/protocols/json/*.xml \
+        "$dest/usr/libexec/strato-core/share/stratoshark/json/"
+
       # Copy only our staged capture libraries, never the builder's system libs.
       cp -a stage-libs/usr/lib/*.so* "$dest/usr/lib/"
+
+      # Install the official container metadata enrichment plugin.
+      install -Dm755 \
+        stage-plugin/usr/lib/strato-core/libcontainer.so \
+        "$dest/usr/lib/strato-core/libcontainer.so"
+
+      test -s "$dest/usr/lib/strato-core/libcontainer.so"
 
       ln -s ../libexec/strato-core/strato "$dest/usr/bin/strato"
       ln -s ../libexec/strato-core/extcap/stratoshark/dumpcalls "$dest/usr/bin/dumpcalls"
@@ -241,3 +376,18 @@ test:
 
         # A real dumpcalls capture needs a privileged Linux runtime test.
         # Its startup probes the kernel before processing even --help/--version.
+
+        test -s /usr/lib/strato-core/libcontainer.so
+
+        for field in \
+          container.id \
+          container.name \
+          container.image.repository \
+          container.image.tag \
+          container.image.id \
+          container.full_id
+        do
+          awk -F '\t' -v field="$field" \
+            '$3 == field {found=1} END {exit !found}' \
+            /tmp/capture-fields.tsv
+        done

@@ -23,11 +23,17 @@ echo "=== Strato version ==="
 docker run --rm --user 65532:65532 "$IMAGE" --version
 
 echo "=== Validate Falco event dissector ==="
-docker run --rm --user 65532:65532 "$IMAGE" \
-  -G plugins > "$CAPTURE_DIR/plugins.txt"
+
+mkdir -m 755 "$CAPTURE_DIR/empty-extcap"
+
+docker run --rm \
+  --user 65532:65532 \
+  -e STRATOSHARK_EXTCAP_DIR=/empty-extcap \
+  -v "$CAPTURE_DIR/empty-extcap:/empty-extcap:ro" \
+  "$IMAGE" -G plugins > "$CAPTURE_DIR/plugins.txt"
 
 cat "$CAPTURE_DIR/plugins.txt"
-grep -F 'falco-events' "$CAPTURE_DIR/plugins.txt"
+grep -F 'falco-events.so' "$CAPTURE_DIR/plugins.txt"
 
 echo "=== Validate system-call fields ==="
 docker run --rm --user 65532:65532 "$IMAGE" \
@@ -53,6 +59,7 @@ docker run -d --init --name "$NAME" --privileged \
   --entrypoint /usr/bin/dumpcalls \
   -v /proc:/host/proc:ro \
   -v /sys:/host/sys:ro \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$CAPTURE_DIR:/capture" \
   "$IMAGE" \
   --extcap-interface modern_bpf \
