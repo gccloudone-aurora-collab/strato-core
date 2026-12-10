@@ -38,7 +38,7 @@ jobs:
         run: echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build Strato Core package
-        uses: chainguard-dev/actions/melange-build@3e8a2a226fad9e1ecbf2d359b8a7697554a4ac6d # v1.5.10
+        uses: chainguard-dev/actions/melange-build@66cc166db82dbe7322a81f751e1208ec9ce7d96b # v1.8.5
         with:
           sign-with-temporary-key: true
           signing-key-path: melange.rsa
