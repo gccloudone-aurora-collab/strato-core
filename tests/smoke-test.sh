@@ -47,6 +47,26 @@ grep -F 'evt.rawres' "$CAPTURE_DIR/fields.txt"
 grep -F 'evt.type' "$CAPTURE_DIR/fields.txt"
 grep -F 'evt.buffer' "$CAPTURE_DIR/fields.txt"
 
+echo "=== Validate container metadata fields ==="
+
+for field in \
+  container.id \
+  container.name \
+  container.image.repository \
+  container.image.tag \
+  container.image.id \
+  container.full_id
+do
+  if ! awk -F '\t' -v field="$field" \
+    '$3 == field {found=1} END {exit !found}' \
+    "$CAPTURE_DIR/fields.txt"; then
+    echo "ERROR: Missing container metadata field: $field"
+    exit 1
+  fi
+
+  echo "Validated field: $field"
+done
+
 echo "=== Detect modern eBPF interface ==="
 
 docker run --rm --privileged \

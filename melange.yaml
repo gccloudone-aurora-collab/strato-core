@@ -264,6 +264,31 @@ pipeline:
                       continue;
                   }"""
       )
+      # Allow scalar fields with supported combinations of field flags.
+      # Container plugin fields can include EPF_FORMAT_SUGGESTED
+      # alongside EPF_NO_PTR_STABILITY.
+      path = Path("plugins/epan/falco_events/sinsp-span.cpp")
+      text = path.read_text()
+
+      old = (
+          "ffi->m_flags == filtercheck_field_flags::EPF_NONE || "
+          "ffi->m_flags == filtercheck_field_flags::EPF_NO_PTR_STABILITY"
+      )
+
+      new = (
+          "(ffi->m_flags & ~("
+          "filtercheck_field_flags::EPF_NO_PTR_STABILITY | "
+          "filtercheck_field_flags::EPF_FORMAT_SUGGESTED"
+          ")) == 0"
+      )
+
+      if text.count(old) != 2:
+          raise SystemExit(
+              "Expected exactly two field flag validation locations"
+          )
+
+      path.write_text(text.replace(old, new))
+
       PY
 
   - name: Enable configurable capture snaplen
