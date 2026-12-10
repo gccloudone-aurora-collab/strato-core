@@ -1,4 +1,3 @@
-# Runtime packages are resolved from Wolfi plus the locally built Sysdig APK.
 contents:
   keyring:
     - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
@@ -7,21 +6,30 @@ contents:
     - '@local ./packages'
   packages:
     - wolfi-base
-    - sysdig@local
+    - ca-certificates-bundle
+    - strato-core@local
 
 archs:
   - x86_64
 
 accounts:
+  # Live eBPF capture requires host capabilities; root alone is insufficient.
+  # Offline extraction can run with a caller-supplied non-root user.
   run-as: 0
 
 environment:
   HOST_ROOT: /host
+  STRATOSHARK_RUN_FROM_BUILD_DIRECTORY: '1'
+  LD_LIBRARY_PATH: /usr/libexec/strato-core:/usr/lib
+  PATH: /usr/bin:/bin
 
 entrypoint:
-  command: /usr/bin/sysdig
+  command: /usr/bin/strato
+
+cmd: --help
 
 annotations:
-  org.opencontainers.image.source: https://github.com/gccloudone-aurora-collab/sysdig-modern-bpf
-  org.opencontainers.image.title: sysdig-modern-bpf
-  org.opencontainers.image.description: Sysdig CLI with modern eBPF support
+  org.opencontainers.image.source: https://github.com/gccloudone-aurora-collab/strato-core
+  org.opencontainers.image.title: strato-core
+  org.opencontainers.image.description: Headless system-call capture and analysis with modern eBPF
+  org.opencontainers.image.licenses: GPL-2.0-or-later
