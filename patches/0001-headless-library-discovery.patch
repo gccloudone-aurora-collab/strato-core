@@ -1,0 +1,11 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1712,7 +1712,7 @@
+ 
+ ws_find_package(OPUS ENABLE_OPUS HAVE_OPUS)
+ 
+-if (BUILD_stratoshark)
++if (BUILD_stratoshark OR BUILD_strato)
+ 	# libsinsp+libscap, required for falco-events
+ 	ws_find_package(Sinsp ENABLE_SINSP HAVE_SINSP "0.17.1")
+ endif()

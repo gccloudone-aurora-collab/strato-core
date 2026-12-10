@@ -1,0 +1,17 @@
+--- a/extcap/dumpcalls.cpp
++++ b/extcap/dumpcalls.cpp
+@@ -432,7 +432,13 @@
+         goto end;
+     }
+ 
+-    if (extcap_conf->capture || extcap_conf->capture_filter) {
++    if (extcap_conf->capture) {
++    if (!extcap_base_register_graceful_shutdown_cb(extcap_conf, NULL)) {
++        goto end;
++    }
++}
++
++if (extcap_conf->capture || extcap_conf->capture_filter) {
+         bool builtin_capture = false;
+ 
+ #ifdef DEBUG_SINSP
