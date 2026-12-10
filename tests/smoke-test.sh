@@ -59,6 +59,7 @@ docker run -d --init --name "$NAME" --privileged \
   --entrypoint /usr/bin/dumpcalls \
   -v /proc:/host/proc:ro \
   -v /sys:/host/sys:ro \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$CAPTURE_DIR:/capture" \
   "$IMAGE" \
   --extcap-interface modern_bpf \
