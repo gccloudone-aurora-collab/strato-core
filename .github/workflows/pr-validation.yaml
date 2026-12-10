@@ -39,7 +39,7 @@ jobs:
         run: echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build Strato Core package
-        uses: chainguard-dev/actions/melange-build@3e8a2a226fad9e1ecbf2d359b8a7697554a4ac6d # v1.5.10
+        uses: chainguard-dev/actions/melange-build@66cc166db82dbe7322a81f751e1208ec9ce7d96b # v1.8.5
         with:
           sign-with-temporary-key: true
           signing-key-path: melange.rsa
@@ -116,7 +116,7 @@ jobs:
           ${{ !cancelled() && hashFiles('trivy-results.sarif') != ''
           && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: github/codeql-action/upload-sarif@5d4e8d1aca955e8d8589aabd499c5cae939e33c7 # v4.31.9
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy-results.sarif
           category: trivy-container
