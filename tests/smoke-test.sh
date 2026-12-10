@@ -97,7 +97,9 @@ if [[ "$EXIT_CODE" != "0" ]]; then
 fi
 test -s "$CAPTURE_DIR/test.scap"
 
-chmod 644 "$CAPTURE_DIR/test.scap"
+echo "=== Prepare capture for non-root replay ==="
+sudo chmod 644 "$CAPTURE_DIR/test.scap"
+ls -lh "$CAPTURE_DIR/test.scap"
 
 echo "=== Replay captured events ==="
 docker run --rm \
