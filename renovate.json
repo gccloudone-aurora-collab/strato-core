@@ -3,48 +3,91 @@
   "extends": [
     "config:best-practices"
   ],
+  "timezone": "America/Toronto",
+  "dependencyDashboard": true,
+  "automerge": false,
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Manage Wolfi APK packages in Melange and APKO",
       "managerFilePatterns": [
-        "/^melange\\.yaml$/"
+        "/(^|/)melange\\.yaml$/",
+        "/(^|/)apko\\.yaml$/"
       ],
       "matchStrings": [
-        "\\n  version: (?<currentValue>\\d+\\.\\d+\\.\\d+)[\\s\\S]*?expected-commit: (?<currentDigest>[a-f0-9]{40})"
+        "(?:^|\\n)[ \\t]*-[ \\t]+(?<depName>[a-zA-Z0-9_.+-]+)=(?<currentValue>[0-9][a-zA-Z0-9_.+-]*)"
       ],
-      "depNameTemplate": "draios/sysdig",
+      "datasourceTemplate": "apk",
+      "versioningTemplate": "apk",
+      "registryUrlTemplate": "https://packages.wolfi.dev/os?arch=x86_64"
+    },
+    {
+      "customType": "regex",
+      "description": "Manage upstream Stratoshark version",
+      "managerFilePatterns": [
+        "/(^|/)melange\\.yaml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)  version: (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "Stratoshark",
+      "packageNameTemplate": "wireshark/wireshark",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^ssv(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Manage Falco capture libraries",
+      "managerFilePatterns": [
+        "/(^|/)melange\\.yaml$/"
+      ],
+      "matchStrings": [
+        "capture-libs-version:[ \\t]+(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "Falco capture libraries",
+      "packageNameTemplate": "falcosecurity/libs",
       "datasourceTemplate": "github-tags",
       "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
+      "description": "Manage Falco container enrichment plugin",
       "managerFilePatterns": [
-        "/^melange\\.yaml$/"
+        "/(^|/)melange\\.yaml$/"
       ],
       "matchStrings": [
-        "libs_version=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s+libs_commit=(?<currentDigest>[a-f0-9]{40})"
+        "container-plugin-version:[ \\t]+(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
-      "depNameTemplate": "falcosecurity/libs",
+      "depNameTemplate": "Falco container plugin",
+      "packageNameTemplate": "falcosecurity/plugins",
       "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^plugins/container/v(?<version>\\d+\\.\\d+\\.\\d+)$",
       "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
     {
-      "matchPackageNames": [
-        "draios/sysdig",
-        "falcosecurity/libs"
-      ],
-      "pinDigests": true,
-      "automerge": false,
-      "dependencyDashboardApproval": true,
-      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/"
+      "description": "Group Wolfi package updates",
+      "matchDatasources": ["apk"],
+      "groupName": "Wolfi packages"
     },
     {
-      "matchDepTypes": [
-        "github-runner"
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Require approval for upstream source updates",
+      "matchPackageNames": [
+        "wireshark/wireshark",
+        "falcosecurity/libs",
+        "falcosecurity/plugins"
       ],
-      "enabled": false
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": [
+        "Verify upstream compatibility and update associated SHA-256 checksums or expected Git commits before merging."
+      ]
     }
   ]
 }
