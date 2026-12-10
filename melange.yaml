@@ -69,6 +69,7 @@ pipeline:
       tar -xzf capture-libs.tar.gz -C capture-libs --strip-components=1
 
       cmake -S capture-libs -B build-libs -G Ninja \
+        -DCMAKE_MAKE_PROGRAM=/usr/lib/ninja-build/bin/ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         -DCMAKE_INSTALL_PREFIX=/usr \
@@ -112,6 +113,7 @@ pipeline:
     runs: |
       set -eu
       cmake -S . -B build -G Ninja \
+        -DCMAKE_MAKE_PROGRAM=/usr/lib/ninja-build/bin/ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         -DCMAKE_INSTALL_PREFIX=/usr \
