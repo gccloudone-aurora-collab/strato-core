@@ -1,0 +1,337 @@
+---
+name: Publish Container
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: publish-container-main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE_TAG: strato-core:ci
+  IMAGE_ARCH: amd64
+  IMAGE_ARTIFACT: strato-core-image
+  TRIVY_VERSION: v0.76.2
+
+jobs:
+  build:
+    name: Build container (AMD64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build metadata
+        id: metadata
+        run: echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build Strato Core package
+        uses: chainguard-dev/actions/melange-build@3e8a2a226fad9e1ecbf2d359b8a7697554a4ac6d # v1.5.10
+        with:
+          sign-with-temporary-key: true
+          signing-key-path: melange.rsa
+          config: melange.yaml
+          archs: x86_64
+
+      - name: Build container
+        uses: chainguard-images/actions/apko-build@39d5c9517c8cc21573588efebf53b7eafb459171 # v1.0.42
+        with:
+          config: apko.yaml
+          tag: ${{ env.IMAGE_TAG }}
+          keyring-append: melange.rsa.pub
+          archs: x86_64
+          source-date-epoch: ${{ steps.metadata.outputs.epoch }}
+
+      - name: Verify image and calculate checksum
+        run: |
+          docker load < output.tar
+          docker image inspect "${IMAGE_TAG}-${IMAGE_ARCH}" >/dev/null
+          sha256sum output.tar > output.tar.sha256
+
+      - name: Upload candidate image
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+          path: |
+            output.tar
+            output.tar.sha256
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  scan:
+    name: Trivy vulnerability scan
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download candidate image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+
+      - name: Verify and load image
+        run: |
+          sha256sum -c output.tar.sha256
+          docker load < output.tar
+          docker image inspect "${IMAGE_TAG}-${IMAGE_ARCH}" >/dev/null
+
+      - name: Scan container
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.IMAGE_TAG }}-${{ env.IMAGE_ARCH }}
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          scanners: vuln
+          format: sarif
+          output: trivy-results.sarif
+
+      - name: Upload Trivy SARIF
+        if: >-
+          ${{ !cancelled() && hashFiles('trivy-results.sarif') != ''
+          && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@5d4e8d1aca955e8d8589aabd499c5cae939e33c7 # v4.31.9
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-container
+
+      - name: Upload scan report
+        if: ${{ !cancelled() && hashFiles('trivy-results.sarif') != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: trivy-results
+          path: trivy-results.sarif
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Generate SPDX SBOM
+        run: |
+          trivy image --format spdx-json --output sbom.spdx.json \
+            "${IMAGE_TAG}-${IMAGE_ARCH}"
+          jq -e '.spdxVersion == "SPDX-2.3" and (.packages | length > 0)' \
+            sbom.spdx.json >/dev/null
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: strato-core-sbom
+          path: sbom.spdx.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  smoke:
+    name: Runtime test (${{ matrix.runner }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-latest
+          - ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download candidate image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+
+      - name: Verify and load image
+        run: |
+          sha256sum -c output.tar.sha256
+          docker load < output.tar
+          docker image inspect "${IMAGE_TAG}-${IMAGE_ARCH}" >/dev/null
+
+      - name: Validate modern eBPF capture and replay
+        run: bash tests/smoke-test.sh "${IMAGE_TAG}-${IMAGE_ARCH}"
+
+  publish:
+    name: Sign, attest and publish container
+    needs: [build, scan, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download candidate image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+
+      - name: Verify and load image
+        run: |
+          sha256sum -c output.tar.sha256
+          docker load < output.tar
+          docker image inspect "${IMAGE_TAG}-${IMAGE_ARCH}" >/dev/null
+
+      - name: Download SBOM
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: strato-core-sbom
+
+      - name: Calculate image tags
+        id: metadata
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version=$(awk '/^  version:/ {print $2; exit}' melange.yaml)
+          epoch=$(awk '/^  epoch:/ {print $2; exit}' melange.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$epoch" =~ ^[0-9]+$ ]]
+          major="${version%%.*}"
+          minor="${version%.*}"
+          revision="${version}-r${epoch}"
+          build_version="${revision}-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          sha_tag="sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          candidate="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          date_tag=$(date -u +%Y%m%d)
+          {
+            echo "repo=$repo"
+            echo "major=$major"
+            echo "minor=$minor"
+            echo "version=$version"
+            echo "revision=$revision"
+            echo "build_version=$build_version"
+            echo "sha_tag=$sha_tag"
+            echo "candidate=$candidate"
+            echo "date_tag=$date_tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Login to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push candidate image
+        id: push
+        env:
+          REPO: ${{ steps.metadata.outputs.repo }}
+          CANDIDATE: ${{ steps.metadata.outputs.candidate }}
+        run: |
+          docker tag "${IMAGE_TAG}-${IMAGE_ARCH}" "$REPO:$CANDIDATE"
+          docker push "$REPO:$CANDIDATE"
+          digest=$(docker buildx imagetools inspect "$REPO:$CANDIDATE" \
+            --format '{{json .Manifest}}' | jq -er '.digest')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "ref=$REPO@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Sign image digest with Cosign
+        env:
+          DIGEST_REF: ${{ steps.push.outputs.ref }}
+        run: cosign sign --yes "$DIGEST_REF"
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.metadata.outputs.repo }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-version: ${{ steps.metadata.outputs.build_version }}
+          push-to-registry: true
+          create-storage-record: true
+
+      - name: Attest SPDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.metadata.outputs.repo }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Verify signature and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST_REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign verify \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/publish-container.yaml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$DIGEST_REF" >/dev/null
+          gh attestation verify "oci://$DIGEST_REF" --repo "$GITHUB_REPOSITORY"
+          gh attestation verify "oci://$DIGEST_REF" --repo "$GITHUB_REPOSITORY" \
+            --predicate-type https://spdx.dev/Document/v2.3
+
+      - name: Promote verified image tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ steps.metadata.outputs.repo }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST_REF: ${{ steps.push.outputs.ref }}
+          BUILD_VERSION: ${{ steps.metadata.outputs.build_version }}
+          SHA_TAG: ${{ steps.metadata.outputs.sha_tag }}
+          MAJOR: ${{ steps.metadata.outputs.major }}
+          MINOR: ${{ steps.metadata.outputs.minor }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+          REVISION: ${{ steps.metadata.outputs.revision }}
+          DATE_TAG: ${{ steps.metadata.outputs.date_tag }}
+        run: |
+          promote() {
+            local tag="$1" actual
+            docker buildx imagetools create --prefer-index=false \
+              --tag "$REPO:$tag" "$DIGEST_REF"
+            actual=$(docker buildx imagetools inspect "$REPO:$tag" \
+              --format '{{json .Manifest}}' | jq -er '.digest')
+            test "$actual" = "$DIGEST"
+          }
+
+          # Build-specific tags are never intentionally reused.
+          promote "$BUILD_VERSION"
+          promote "$SHA_TAG"
+
+          # Do not move floating tags from a stale main-branch run or rerun.
+          current_main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$current_main" != "$GITHUB_SHA" ]]; then
+            echo "Main has advanced; skipping floating tags."
+            echo 'Floating tags skipped because main has advanced.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            for tag in "$MAJOR" "$MINOR" "$VERSION" "$REVISION" \
+              "$DATE_TAG" "${DATE_TAG}-amd64" latest-amd64 latest; do
+              promote "$tag"
+            done
+          fi
+
+          printf '### Verified container\n\n`%s`\n\nBuild: `%s`\n\nCommit tag: `%s`\n' \
+            "$DIGEST_REF" "$BUILD_VERSION" "$SHA_TAG" >> "$GITHUB_STEP_SUMMARY"
