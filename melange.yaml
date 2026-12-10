@@ -29,6 +29,7 @@ environment:
       - bpftool
       - build-base
       - ca-certificates-bundle
+      - c-ares-dev
       - clang-19
       - cmake
       - curl
