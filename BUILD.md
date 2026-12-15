@@ -34,3 +34,21 @@ ghcr.io/gccloudone-aurora-collab/sysdig-modern-bpf@sha256:0822746769b5febffeb674
 ```
 
 Do not delete the known-good digest while evaluating the upgrade. On failure, keep consumers pinned to it and investigate CI logs before changing release aliases.
+
+## Capture-time evidence
+
+Set `STRATO_EVIDENCE_FILE` on `dumpcalls --capture` to a dedicated writable file alongside the
+SCAP. Leave it unset for the original SCAP-only behavior. Pre-create two distinct mode 0600 files
+in a private directory, mount only those files and send SIGINT to stop the container. Require a
+zero exit status before consuming either file. Delete both after analysis.
+
+The optional file contains JSON Lines. The first record is `{"schema":1}`. Each observation has
+one key, `process`, `file`, `connection`, `dns` or `container`, with a metadata object as its
+value. The last record is `{"complete":N}`, where N counts the observation records written. Reject
+an absent or mismatched count. The collector deduplicates up to 16,384 different rows at a time.
+Consumers should merge repeated observations and partial container metadata by ID.
+
+The same capture filter applies to both files. File events describe opens for writing. Connections
+can include failed attempts and missing addresses. DNS covers complete, uncompressed single-question
+UDP responses on port 53. Container enrichment depends on available runtime metadata. The collector
+omits arguments, environments and raw buffers. Paths and names can still be sensitive.

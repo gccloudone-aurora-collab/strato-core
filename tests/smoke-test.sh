@@ -81,7 +81,10 @@ grep -F 'modern_bpf' "$CAPTURE_DIR/interfaces.txt"
 
 echo "=== Capture on host kernel ==="
 
-docker run -d --init --name "$NAME" --privileged \
+sudo install -m 600 /dev/null "$CAPTURE_DIR/evidence.jsonl"
+sudo install -m 600 /dev/null "$CAPTURE_DIR/test.scap"
+docker run -d --init --name "$NAME" --privileged --stop-signal SIGINT \
+  -e STRATO_EVIDENCE_FILE=/capture/evidence.jsonl \
   --pid=host \
   --network=host \
   --entrypoint /usr/bin/dumpcalls \
@@ -95,7 +98,7 @@ docker run -d --init --name "$NAME" --privileged \
   --capture
 
 # Allow the capture engine to initialize.
-for attempt in $(seq 1 45); do
+for _ in $(seq 1 45); do
   if [[ -s "$CAPTURE_DIR/test.scap" ]]; then
     break
   fi
@@ -112,7 +115,10 @@ test -s "$CAPTURE_DIR/test.scap"
 
 echo "=== Generate system-call activity ==="
 
-for attempt in $(seq 1 10); do
+# Exercise both process and write extraction without putting arguments in evidence.
+/usr/bin/printf '%s' strato-argument-canary > "$CAPTURE_DIR/write-marker"
+
+for _ in $(seq 1 10); do
   ls /proc >/dev/null
   sleep 1
 done
@@ -167,9 +173,26 @@ fi
 
 test -s "$CAPTURE_DIR/test.scap"
 
+echo "=== Validate capture-time evidence before replay ==="
+sudo chown "$(id -u):$(id -g)" "$CAPTURE_DIR/evidence.jsonl"
+python3 - "$CAPTURE_DIR/evidence.jsonl" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+contents = Path(sys.argv[1]).read_text()
+rows = [json.loads(line) for line in contents.splitlines()]
+assert rows[0] == {"schema": 1}
+assert rows[-1] == {"complete": len(rows) - 2}
+assert any(r.get("process", {}).get("proc.name") == "printf" for r in rows)
+assert any((r.get("file", {}).get("fd.name") or "").endswith("/write-marker") for r in rows)
+assert "strato-argument-canary" not in contents
+assert "evt.buffer" not in contents and "proc.cmdline" not in contents
+PYTHON
+
 echo "=== Prepare capture for non-root replay ==="
 
-sudo chmod 644 "$CAPTURE_DIR/test.scap"
+sudo chown 65532:65532 "$CAPTURE_DIR/test.scap"
 ls -lh "$CAPTURE_DIR/test.scap"
 
 echo "=== Replay captured events ==="
