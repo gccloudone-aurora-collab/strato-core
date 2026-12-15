@@ -381,6 +381,12 @@ pipeline:
       path.write_text(text.replace(old, new, 1))
       PY
       
+  - name: Collect optional evidence in the dumpcalls event loop
+    runs: |
+      set -eu
+      cp patches/capture_evidence.h extcap/
+      git apply patches/0006-capture-evidence.patch
+
   - name: Build the CLI, capture helper and event dissector
     runs: |
       set -eu

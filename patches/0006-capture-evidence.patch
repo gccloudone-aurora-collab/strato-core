@@ -1,0 +1,60 @@
+diff --git a/extcap/dumpcalls.cpp b/extcap/dumpcalls.cpp
+index ab0e77f..f463c0b 100644
+--- a/extcap/dumpcalls.cpp
++++ b/extcap/dumpcalls.cpp
+@@ -22,4 +22,5 @@
+
+ #include <libsinsp/sinsp.h>
++#include "capture_evidence.h"
+
+ #include <libscap/scap_engines.h>
+@@ -516,4 +517,14 @@ if (extcap_conf->capture || extcap_conf->capture_filter) {
+         }
+
++        std::unique_ptr<capture_evidence> evidence;
++        if (const char *path = g_getenv("STRATO_EVIDENCE_FILE")) {
++            try {
++                evidence = std::make_unique<capture_evidence>(inspector, path);
++            } catch (const std::exception &) {
++                ws_warning("Cannot initialize capture evidence");
++                goto end;
++            }
++        }
++
+         sinsp_dumper dumper;
+         try {
+@@ -554,12 +565,19 @@ if (extcap_conf->capture || extcap_conf->capture_filter) {
+                     dumper.dump(evt);
+                     dumper.flush();
++                    if (evidence) {
++                        evidence->observe(evt);
++                    }
+                     break;
+                 default:
++                    if (evidence) {
++                        ws_warning("Unexpected end of capture");
++                        goto end;
++                    }
+                     ws_noisy("Inspector exited with %d", res);
+                     extcap_end_application = true;
+                     break;
+                 }
+-            } catch (sinsp_exception &e) {
+-                ws_warning("%s", e.what());
++            } catch (const std::exception &) {
++                ws_warning("Capture or evidence write failed");
+                 goto end;
+             }
+@@ -570,4 +588,12 @@ if (extcap_conf->capture || extcap_conf->capture_filter) {
+         }
+         dumper.close();
++        if (evidence) {
++            try {
++                evidence->finish();
++            } catch (const std::exception &) {
++                ws_warning("Cannot finalize capture evidence");
++                goto end;
++            }
++        }
+         inspector.close();
+         ret = EXIT_SUCCESS;
