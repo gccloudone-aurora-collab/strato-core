@@ -384,7 +384,7 @@ pipeline:
   - name: Collect optional evidence in the dumpcalls event loop
     runs: |
       set -eu
-      cp patches/capture_evidence.h extcap/
+      cp patches/capture_evidence.h patches/network_evidence.h extcap/
       git apply patches/0006-capture-evidence.patch
 
   - name: Build the CLI, capture helper and event dissector

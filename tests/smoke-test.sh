@@ -14,6 +14,10 @@ trap cleanup EXIT
 # Allow the non-root analysis process to access captures.
 chmod 755 "$CAPTURE_DIR"
 
+echo "=== Validate DNS parsing and correlation boundaries ==="
+g++ -std=c++17 -Wall -Wextra -Werror "$(dirname "$0")/network-evidence.cpp" -o "$CAPTURE_DIR/network-test"
+"$CAPTURE_DIR/network-test"
+
 echo "=== Host kernel ==="
 uname -a
 test -r /sys/kernel/btf/vmlinux
@@ -155,6 +159,35 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
 print(f"Successfully transmitted {len(payload)} bytes over UDP")
 PY
 
+echo "=== Generate a local DNS answer and matching TCP connection ==="
+
+sudo python3 - > "$CAPTURE_DIR/network.json" <<'PY'
+import json
+import os
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as resolver, \
+     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client, \
+     socket.socket() as listener, socket.socket() as stream:
+    for sock in (resolver, client, listener, stream):
+        sock.settimeout(5)
+    resolver.bind(("127.0.0.77", 53))
+    client.connect(resolver.getsockname())
+    question = b"\x06strato\x04test\x00\x00\x01\x00\x01"
+    client.send(bytes.fromhex("123401000001000000000000") + question)
+    _, peer = resolver.recvfrom(512)
+    reply = (bytes.fromhex("123481800001000100000000") + question
+             + bytes.fromhex("c00c000100010000003c00047f000001"))
+    resolver.sendto(reply, peer)
+    assert client.recvfrom(512)[0] == reply
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    stream.setblocking(True)
+    stream.connect(listener.getsockname())
+    listener.accept()[0].close()
+    print(json.dumps([os.getpid(), listener.getsockname()[1]]))
+PY
+
 echo "=== Stop capture ==="
 
 docker stop --timeout 20 "$NAME"
@@ -188,6 +221,19 @@ assert any(r.get("process", {}).get("proc.name") == "printf" for r in rows)
 assert any((r.get("file", {}).get("fd.name") or "").endswith("/write-marker") for r in rows)
 assert "strato-argument-canary" not in contents
 assert "evt.buffer" not in contents and "proc.cmdline" not in contents
+pid, port = json.loads(Path(sys.argv[1]).with_name("network.json").read_text())
+answers = [r["dns"] for r in rows if r.get("dns", {}).get("domain") == "strato.test"]
+assert any(a.get("answer") == "127.0.0.1" and a["ttl"] == 60
+           and int(a["proc.pid"]) == pid and int(a["fd.sport"]) == 53
+           and a["fd.l4proto"] == "udp" for a in answers)
+connections = [r["connection"] for r in rows if "connection" in r]
+assert all(int(c["fd.sport"]) > 0 for c in connections)
+assert any(c["fd.sip"] == "127.0.0.1" and int(c["fd.sport"]) == port
+           and c.get("dns.domain") == "strato.test" and c["fd.l4proto"] == "tcp"
+           and int(c["proc.pid"]) == pid and c["proc.name"] and c["proc.exepath"]
+           and c["evt.type"] == "connect" and c["result"] == "success"
+           and int(c["evt.rawres"]) == 0 and c["timestamp_ns"] > answers[0]["timestamp_ns"]
+           for c in connections)
 PYTHON
 
 echo "=== Prepare capture for non-root replay ==="
