@@ -48,7 +48,32 @@ value. The last record is `{"complete":N}`, where N counts the observation recor
 an absent or mismatched count. The collector deduplicates up to 16,384 different rows at a time.
 Consumers should merge repeated observations and partial container metadata by ID.
 
-The same capture filter applies to both files. File events describe opens for writing. Connections
-can include failed attempts and missing addresses. DNS covers complete, uncompressed single-question
-UDP responses on port 53. Container enrichment depends on available runtime metadata. The collector
-omits arguments, environments and raw buffers. Paths and names can still be sensitive.
+The same capture filter applies to both files. File events describe opens for writing.
+Container enrichment depends on available runtime metadata. The collector omits arguments,
+environments and raw buffers. Paths and DNS names can still be sensitive.
+
+### Network observations
+
+Each connection records the client process (`proc.pid`, `proc.name`, `proc.exepath`, `user.name`),
+server IP and port (`fd.sip`, `fd.sport`), transport (`fd.l4proto`), syscall (`evt.type`),
+signed return value (`evt.rawres`) and Unix time in nanoseconds (`timestamp_ns`). TCP reports
+connect calls. UDP also reports sendto, sendmsg and sendmmsg events. Missing client roles,
+unspecified addresses and zero ports are skipped. Timestamps make repeated observations
+distinct, so busy captures can produce larger sidecars.
+
+`result` describes the syscall. A nonnegative return means `success`, EINPROGRESS and EALREADY
+on connect mean `pending`, and other errors mean `failed`. A successful UDP send does not
+confirm delivery. Pending TCP attempts have no inferred final status.
+
+DNS rows retain `domain` and include the receiving process, resolver endpoint, syscall and
+timestamp. Each matching A or AAAA answer adds an `answer` IP and effective `ttl` in seconds,
+limited by the shortest TTL in the answer set and ordered CNAME chain. An incomplete answer
+section can still produce a question-only row. Only conventional single-question UDP responses
+on port 53 are parsed. Capture length limits, cached resolutions and encrypted DNS can leave gaps.
+
+An optional `dns.domain` on a connection means exactly one observed name matched that IP
+earlier in the same process lifetime and remained valid. This is a hint, never proof of the
+requested hostname. No association is made across PIDs or without process start metadata.
+The cache stops matching for the rest of the capture if it exceeds 4,096 process/IP pairs or
+16 names per pair. DNS and connection records continue independently. Consumers should accept
+additional schema 1 fields and check the result before counting successes.
